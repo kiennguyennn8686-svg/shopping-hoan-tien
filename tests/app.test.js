@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import { call, derive, platformFor, random } from "../docs/api.js";
+
+test("uses only supported shopping HTTPS hosts", () => {
+  assert.equal(platformFor(" https://s.shopee.vn/example ").platform, "shopee");
+  assert.equal(platformFor("https://vt.tiktok.com/example").platform, "tiktok");
+  for (const link of ["https://shopee.vn.example.com/a", "http://shopee.vn/a", "https://user@shopee.vn/a", "javascript:alert(1)"]) {
+    assert.throws(() => platformFor(link));
+  }
+});
+
+test("demo account, link and cashout flows are isolated and persist expected state", async () => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+  const { token: demo } = await call("demo");
+  const salt = random();
+  const proof = await derive("mat-khau-test-2026", salt);
+  const { token } = await call("auth.register", { name: "Thử nghiệm", email: "test@example.com", phone: "", proof, salt });
+  assert.equal((await call("auth.challenge", { identifier: "test@example.com" })).salt, salt);
+  assert.equal((await call("auth.login", { identifier: "test@example.com", proof })).token, token);
+  assert.equal((await call("dashboard", {}, token)).orders.length, 0);
+  assert.equal((await call("affiliate.create", { url: "https://shopee.vn/product/123/456" }, token)).example, true);
+  const request = { requestId: random(), amount: 10000, bank: "Ngân hàng mẫu" };
+  const before = await call("dashboard", {}, demo);
+  const after = await call("withdraw.create", request, demo);
+  const retried = await call("withdraw.create", request, demo);
+  assert.equal(after.available, before.available - 10000);
+  assert.equal(after.withdrawals.length, 1);
+  assert.equal(retried.withdrawals.length, 1);
+  assert.equal((await call("dashboard", {}, token)).withdrawals.length, 0);
+  assert.ok(!Array.from(store.values()).join("").includes("mat-khau-test-2026"));
+});
+
+function backend() {
+  const tables = Object.fromEntries(["Users", "Sessions", "Tickets", "Links", "Orders", "Cashouts", "Support", "Reconciliation", "Transfers"].map(name => [name, []]));
+  const props = { SHOPEE_APP_ID: "app", SHOPEE_SECRET: "test-shopee-secret", CASHBACK_PERCENT: "60" };
+  let request;
+  const context = vm.createContext({
+    console,
+    Utilities: { getUuid: random },
+    UrlFetchApp: {
+      fetch(url, options) {
+        request = { url, ...options };
+        return { getResponseCode: () => 200, getContentText: () => '{"data":{"generateShortLink":{"shortLink":"https://s.shopee.vn/generated"}}}' };
+      }
+    }
+  });
+  for (const file of ["Code.gs", "Affiliate.gs", "OAuth.gs"]) {
+    vm.runInContext(readFileSync(new URL("../apps-script/" + file, import.meta.url), "utf8"), context, { filename: file });
+  }
+  Object.assign(context, {
+    read_: name => tables[name].map(row => ({ ...row })),
+    append_: (name, row) => tables[name].push({ ...row, _row: tables[name].length + 2 }),
+    changed_: (name, before, changes) => Object.assign(tables[name][before._row - 2], changes),
+    sheet_: name => ({ getLastRow: () => tables[name].length + 1 }),
+    locked_: fn => fn(),
+    throttle_: () => {},
+    prop_: name => props[name] || "",
+    digest_: value => createHash("sha256").update(value).digest("hex")
+  });
+  return { context, tables, request: () => request };
+}
+
+test("Shopee requests are signed and contain an opaque tracked Sub ID", () => {
+  const { context, tables, request } = backend();
+  const user = { id: "buyer-42", email: "person@example.com" };
+  const link = context.createAffiliate_(user, "https://shopee.vn/product/123/456");
+  assert.match(link.tracking, /^sht[a-f0-9]{24}$/);
+  assert.equal(tables.Links[0].userId, user.id);
+  const outgoing = request();
+  const timestamp = outgoing.headers.Authorization.match(/Timestamp=(\d+)/)[1];
+  const signature = createHash("sha256").update("app" + timestamp + outgoing.payload + "test-shopee-secret").digest("hex");
+  assert.equal(outgoing.headers.Authorization, `SHA256 Credential=app, Timestamp=${timestamp}, Signature=${signature}`);
+  assert.match(JSON.parse(outgoing.payload).query, new RegExp('subIds: \\["' + link.tracking + '"\\]'));
+  assert.ok(!outgoing.payload.includes(user.email));
+});
+
+test("only confirmed commissions fund the wallet and retries cannot pay twice", () => {
+  const { context, tables } = backend();
+  const user = { id: "one", email: "one@example.com", name: "One" };
+  const other = { id: "two", email: "two@example.com", name: "Two" };
+  const link = context.createAffiliate_(user, "https://shopee.vn/product/123/456");
+  const pending = { id: "ORDER1", platform: "shopee", tracking: link.tracking, title: "Đơn thử", status: "pending", date: "2026-11-30", amount: 24000, confirmed: false };
+  context.upsertOrder_(tables.Links, [], pending);
+  assert.equal(context.dashboard_(user).available, 0);
+  assert.equal(context.dashboard_(user).pending, 24000);
+  context.append_("Reconciliation", { platform: "shopee", tracking: link.tracking, orderId: "ORDER1", title: "Đơn thử", orderDate: "2026-11-30", status: "approved", commissionVnd: 40000 });
+  context.processReconciliation();
+  context.processReconciliation();
+  assert.equal(tables.Orders.length, 1);
+  assert.equal(context.dashboard_(user).available, 24000);
+  assert.equal(context.dashboard_(other).available, 0);
+  assert.equal(context.upsertOrder_(tables.Links, context.read_("Orders"), pending), "Giữ kết quả đã đối soát");
+  const data = { amount: 10000, requestId: "f".repeat(32), bank: "Ngân hàng thử", holder: "Một Người", number: "00123456" };
+  const first = context.withdraw_(user, data);
+  assert.equal(first.available, 14000);
+  assert.equal(first.withdrawals[0].last4, "3456");
+  assert.equal(context.withdraw_(user, data).withdrawals.length, 1);
+  const id = first.withdrawals[0].id;
+  context.append_("Transfers", { withdrawalId: id, status: "rejected", bankReference: "" });
+  context.processTransfers();
+  assert.equal(context.dashboard_(user).available, 24000);
+});
