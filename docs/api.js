@@ -1,4 +1,4 @@
-import { config } from "./config.js";
+import { config } from "./config.js?v=2";
 
 export const live = Boolean(config.apiUrl);
 const storageKey = "shopping-hoan-tien-v1";

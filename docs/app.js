@@ -1,5 +1,5 @@
-import { call, derive, live, platformFor, random } from "./api.js";
-import { config } from "./config.js";
+import { call, derive, live, platformFor, random } from "./api.js?v=2";
+import { config } from "./config.js?v=2";
 
 const root = document.querySelector("#app");
 const panel = document.querySelector("#panel");
