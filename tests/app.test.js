@@ -36,7 +36,7 @@ test("demo account, link and cashout flows are isolated and persist expected sta
 });
 
 function backend() {
-  const tables = Object.fromEntries(["Users", "Sessions", "Tickets", "Links", "Orders", "Cashouts", "Support", "Reconciliation", "Transfers"].map(name => [name, []]));
+  const tables = Object.fromEntries(["Users", "Sessions", "Tickets", "Links", "Orders", "Cashouts", "Support", "Reconciliation", "Transfers", "Attendance", "Phần thưởng"].map(name => [name, []]));
   const props = { SHOPEE_APP_ID: "app", SHOPEE_SECRET: "test-shopee-secret", CASHBACK_PERCENT: "60" };
   let request;
   const context = vm.createContext({
@@ -49,7 +49,7 @@ function backend() {
       }
     }
   });
-  for (const file of ["Code.gs", "Affiliate.gs", "OAuth.gs"]) {
+  for (const file of ["Code.gs", "Affiliate.gs", "OAuth.gs", "Attendance.gs"]) {
     vm.runInContext(readFileSync(new URL("../apps-script/" + file, import.meta.url), "utf8"), context, { filename: file });
   }
   Object.assign(context, {
@@ -104,4 +104,54 @@ test("only confirmed commissions fund the wallet and retries cannot pay twice", 
   context.append_("Transfers", { withdrawalId: id, status: "rejected", bankReference: "" });
   context.processTransfers();
   assert.equal(context.dashboard_(user).available, 24000);
+});
+
+test("attendance earns one turn per Vietnam day, awards each tenth day, and keeps spins idempotent", () => {
+  const { context, tables } = backend();
+  const user = { id: "attendance-a", name: "Thử", email: "test@example.invalid" };
+  const other = { id: "attendance-b" };
+  let day = "2026-11-01";
+  context.attendanceDay_ = () => day;
+  tables["Phần thưởng"].push(
+    { "Mã": "bonus", "Loại": "chuoi_10", "Tên phần thưởng": "Quà mốc", "Điểm": 25, "Bật": true },
+    { "Mã": "spin-5", "Loại": "quay", "Tên phần thưởng": "Quà 5 điểm", "Điểm": 5, "Trọng số": 1, "Bật": true },
+    { "Mã": "disabled", "Loại": "quay", "Tên phần thưởng": "Quà tắt", "Điểm": 1000, "Trọng số": 999, "Bật": false }
+  );
+  for (let n = 1; n <= 20; n++) {
+    day = "2026-11-" + String(n).padStart(2, "0");
+    const checked = context.checkIn_(user);
+    assert.equal(checked.streak, n);
+    assert.equal(checked.award?.points, n % 10 === 0 ? 25 : undefined);
+    assert.equal(context.checkIn_(user).recorded, false);
+    assert.equal(checked.available, n);
+  }
+  assert.equal(tables.Attendance.length, 20);
+  assert.equal(context.viewAttendance_(user).points, 50);
+  assert.equal(context.viewAttendance_(other).available, 0);
+  assert.throws(() => context.spinAttendance_(other, "1".repeat(32)), error => error.code === "no_spin");
+  const id = "f".repeat(32);
+  const spin = context.spinAttendance_(user, id);
+  assert.equal(spin.result.id, "spin-5");
+  assert.equal(spin.points, 55);
+  assert.equal(spin.available, 19);
+  tables["Phần thưởng"][1]["Bật"] = false;
+  assert.equal(context.spinAttendance_(user, id).result.name, "Quà 5 điểm");
+  assert.equal(context.viewAttendance_(user).available, 19);
+  assert.throws(() => context.spinAttendance_(user, "0".repeat(32)), error => error.code === "no_prizes");
+  assert.equal(context.dashboard_(user).available, 0);
+  day = "2026-11-22";
+  assert.equal(context.viewAttendance_(user).streak, 0);
+  assert.equal(context.checkIn_(user).streak, 1);
+  assert.equal(context.viewAttendance_(user).available, 20);
+});
+
+test("new sessions use an opaque 30-day token stored only as a hash on the server", () => {
+  const { context, tables } = backend();
+  const before = Date.now();
+  const { token } = context.newSession_("user");
+  const [session] = tables.Sessions;
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.notEqual(session.hash, token);
+  assert.equal(session.hash, createHash("sha256").update(token).digest("hex"));
+  assert.ok(session.expires >= before + 30 * 86400000 && session.expires <= Date.now() + 30 * 86400000);
 });

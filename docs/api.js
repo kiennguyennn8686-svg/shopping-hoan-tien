@@ -1,4 +1,4 @@
-import { config } from "./config.js?v=3";
+import { config } from "./config.js?v=4";
 
 export const live = Boolean(config.apiUrl);
 const storageKey = "shopping-hoan-tien-v1";
@@ -31,6 +31,55 @@ const demoOrders = [
   { id: "SH260124M13", platform: "shopee", title: "Bình giữ nhiệt inox", status: "approved", date: "2026-11-24T03:00:00Z", amount: 56500, icon: "gift" }
 ];
 
+const demoPrizes = [
+  { id: "diem-5", name: "5 điểm", points: 5, weight: 30 },
+  { id: "diem-10", name: "10 điểm", points: 10, weight: 25 },
+  { id: "diem-20", name: "20 điểm", points: 20, weight: 15 },
+  { id: "diem-50", name: "50 điểm", points: 50, weight: 8 },
+  { id: "diem-100", name: "100 điểm", points: 100, weight: 2 },
+  { id: "lan-sau", name: "May mắn lần sau", points: 0, weight: 20 }
+];
+
+function demoAttendance(db, action, userId, data) {
+  db.attendance ||= [];
+  const rows = db.attendance.filter(row => row.userId === userId);
+  const now = new Date();
+  const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(now);
+  const yesterday = new Date(Date.parse(day + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+  const bonus = { id: "chuoi-10", name: "Thưởng chuỗi 10 ngày", points: 50 };
+  const last = rows.at(-1);
+  let streak = last && [day, yesterday].includes(last.day) ? last.streak : 0;
+  let recorded = false;
+  let award = null;
+  let result = null;
+  if (action === "attendance.checkIn" && last?.day !== day) {
+    recorded = true;
+    streak++;
+    if (streak % 10 === 0) award = bonus;
+    const row = { userId, day, streak, award };
+    db.attendance.push(row);
+    rows.push(row);
+  }
+  if (action === "attendance.spin") {
+    const prior = rows.find(row => row.requestId === data.requestId);
+    if (prior) result = prior.result;
+    else {
+      const entry = rows.find(row => !row.requestId);
+      if (!entry) throw new Error("Bạn chưa có lượt quay. Hãy điểm danh để nhận một lượt.");
+      let cursor = Math.random() * 100;
+      result = demoPrizes.find(prize => (cursor -= prize.weight) < 0);
+      Object.assign(entry, { requestId: data.requestId, result, spunAt: now.toISOString() });
+    }
+  }
+  const history = rows.flatMap(row => [
+    ...(row.award ? [{ ...row.award, type: "bonus", date: row.day }] : []),
+    ...(row.result ? [{ ...row.result, type: "spin", date: row.spunAt }] : [])
+  ]).sort((a, b) => b.date.localeCompare(a.date));
+  return { day, checkedIn: rows.at(-1)?.day === day, streak, target: 10, bonus, prizes: demoPrizes,
+    points: history.reduce((sum, row) => sum + row.points, 0), history: history.slice(0, 12),
+    available: rows.filter(row => !row.requestId).length, recorded, award, result };
+}
+
 function readDemo() {
   try { return JSON.parse(localStorage.getItem(storageKey)) || { accounts: [], cashouts: [], tickets: [] }; }
   catch { return { accounts: [], cashouts: [], tickets: [] }; }
@@ -60,6 +109,10 @@ function demoCall(action, data, token) {
   if (action === "auth.forgot") return { demo: true };
   if (action === "auth.oauthStart") return { ...loginReply(example), demo: true };
   if (!account) throw new Error("Phiên đã hết. Vui lòng đăng nhập lại.");
+  if (["attendance.view", "attendance.checkIn", "attendance.spin"].includes(action)) {
+    const attendance = demoAttendance(db, action, account.id, data);
+    return action === "attendance.view" ? attendance : save(attendance);
+  }
   const orders = account.id === "demo" ? demoOrders : [];
   const cashouts = () => db.cashouts.filter(row => row.userId === account.id);
   const dashboard = () => ({
@@ -99,6 +152,8 @@ function demoCall(action, data, token) {
 
 export async function call(action, data = {}, token = "") {
   if (!live) return demoCall(action, data, token);
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 30000);
   let response;
   try {
     response = await fetch(config.apiUrl, {
@@ -107,10 +162,13 @@ export async function call(action, data = {}, token = "") {
       credentials: "omit",
       redirect: "follow",
       cache: "no-store",
+      signal: controller.signal,
       body: JSON.stringify({ action, token, data })
     });
   } catch {
-    throw new Error("Chưa kết nối được máy chủ. Vui lòng thử lại.", { cause: "connection" });
+    throw new Error(controller.signal.aborted ? "Máy chủ phản hồi chậm. Vui lòng thử lại." : "Chưa kết nối được máy chủ. Vui lòng thử lại.", { cause: "connection" });
+  } finally {
+    clearTimeout(deadline);
   }
   let result;
   try { result = await response.json(); }

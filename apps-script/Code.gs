@@ -7,9 +7,12 @@ const SCHEMA = {
   Cashouts: ["id", "userId", "requestId", "amount", "bank", "number", "holder", "status", "date", "reference"],
   Support: ["id", "userId", "text", "date"],
   Reconciliation: ["platform", "tracking", "orderId", "title", "orderDate", "status", "commissionVnd", "imported"],
-  Transfers: ["withdrawalId", "status", "bankReference", "imported"]
+  Transfers: ["withdrawalId", "status", "bankReference", "imported"],
+  "Phần thưởng": ["Mã", "Loại", "Tên phần thưởng", "Điểm", "Trọng số", "Bật"],
+  Attendance: ["userId", "day", "streak", "bonusName", "bonusPoints", "spinRequestId", "spinPrizeId", "spinName", "spinPoints", "spunAt"]
 };
 const MIN_WITHDRAWAL = 10000;
+const SESSION_LIFETIME_MS = 30 * 86400000;
 
 function setup() {
   const props = PropertiesService.getScriptProperties();
@@ -24,19 +27,25 @@ function setup() {
   const book = SpreadsheetApp.openById(spreadsheetId);
   book.setSpreadsheetTimeZone("Asia/Ho_Chi_Minh");
   for (const [name, headers] of Object.entries(SCHEMA)) {
-    const tab = book.getSheetByName(name) || book.insertSheet(name);
-    const header = tab.getRange(1, 1, 1, headers.length);
-    if (tab.getLastRow() && JSON.stringify(header.getValues()[0]) !== JSON.stringify(headers)) {
-      throw new Error("Tiêu đề trang " + name + " không đúng với cấu trúc ứng dụng.");
-    }
-    header.setValues([headers]).setBackground("#a9320e").setFontColor("#ffffff").setFontWeight("bold");
-    tab.setFrozenRows(1);
-    for (const textName of ["phone", "number", "orderId", "withdrawalId", "bankReference"]) {
-      const index = headers.indexOf(textName);
-      if (index >= 0) tab.getRange(2, index + 1, tab.getMaxRows() - 1, 1).setNumberFormat("@");
-    }
+    if (name !== "Attendance" && name !== "Phần thưởng") prepareSheet_(book, name, headers);
   }
+  prepareAttendanceSheets_(book);
   console.log(book.getUrl());
+}
+
+function prepareSheet_(book, name, headers) {
+  const tab = book.getSheetByName(name) || book.insertSheet(name);
+  const header = tab.getRange(1, 1, 1, headers.length);
+  if (tab.getLastRow() && JSON.stringify(header.getValues()[0]) !== JSON.stringify(headers)) {
+    throw new Error("Tiêu đề trang " + name + " không đúng với cấu trúc ứng dụng.");
+  }
+  header.setValues([headers]).setBackground("#a9320e").setFontColor("#ffffff").setFontWeight("bold");
+  tab.setFrozenRows(1);
+  for (const textName of ["phone", "number", "orderId", "withdrawalId", "bankReference", "day", "spunAt"]) {
+    const index = headers.indexOf(textName);
+    if (index >= 0) tab.getRange(2, index + 1, tab.getMaxRows() - 1, 1).setNumberFormat("@");
+  }
+  return tab;
 }
 
 function doGet() {
@@ -72,6 +81,9 @@ function dispatch_(action, data, token) {
   const user = session.user;
   switch (action) {
     case "dashboard": return dashboard_(user);
+    case "attendance.view": return viewAttendance_(user);
+    case "attendance.checkIn": return checkIn_(user);
+    case "attendance.spin": return spinAttendance_(user, data.requestId);
     case "logout":
       changed_("Sessions", session.row, { expires: 0 });
       return {};
@@ -284,7 +296,7 @@ function verify_(data) {
 
 function newSession_(userId) {
   const token = random_();
-  append_("Sessions", { hash: digest_(token), userId, expires: Date.now() + 12 * 3600000 });
+  append_("Sessions", { hash: digest_(token), userId, expires: Date.now() + SESSION_LIFETIME_MS });
   return { token };
 }
 
@@ -295,11 +307,12 @@ function login_(data) {
   const user = rows.find(row => row.verified && (row.email === identifier || row.phone === identifier)) || rows.find(row => row.email === identifier);
   if (!user || !/^[a-f0-9]{64}$/.test(data.proof || "") || !sameString_(user.verifier, seal_("password:" + data.proof))) fail_("Email, số điện thoại hoặc mật khẩu chưa đúng.");
   if (!user.verified) fail_("Hãy xác minh email trước khi đăng nhập.");
-  return locked_(() => {
+  const result = locked_(() => {
     const fresh = read_("Users").find(row => row.id === user.id);
     if (!fresh || fresh.verifier !== user.verifier) fail_("Thông tin đăng nhập vừa thay đổi. Vui lòng thử lại.");
-    return newSession_(user.id);
+    return { user: fresh, session: newSession_(fresh.id) };
   });
+  return { ...result.session, dashboard: dashboard_(result.user) };
 }
 
 function forgot_(data) {

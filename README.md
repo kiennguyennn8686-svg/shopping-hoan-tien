@@ -16,7 +16,7 @@ Tại thư mục dự án, chạy `npm run dev` rồi mở `http://127.0.0.1:417
 
 ## Google Apps Script và Sheets
 
-1. Tạo dự án Apps Script độc lập. Thêm ba tệp `Code.gs`, `Affiliate.gs`, `OAuth.gs` từ thư mục `apps-script`. Trong **Project Settings**, bật hiển thị tệp kê khai rồi cập nhật `appsscript.json`.
+1. Tạo dự án Apps Script độc lập. Thêm các tệp `Code.gs`, `Affiliate.gs`, `OAuth.gs` và `Attendance.gs` từ thư mục `apps-script`. Trong **Project Settings**, bật hiển thị tệp kê khai rồi cập nhật `appsscript.json`.
 2. Trong **Script properties**, đặt `SITE_URL` bằng URL Pages có dấu `/` cuối. Nếu dùng Google Sheets có sẵn, đặt thêm `SPREADSHEET_ID` bằng ID sheet. Chạy hàm `setup` và cấp quyền. Nếu thiếu ID, script tạo một workbook mới và in URL vào nhật ký thực thi.
 3. Chọn **Deploy → New deployment → Web app**, chạy dưới tài khoản sở hữu script và cấp truy cập **Anyone** cho web app. Giữ quyền của workbook ở chế độ riêng tư. Nếu quản trị viên Google Workspace chặn truy cập công khai, cần một tài khoản được cấp quyền triển khai kiểu này.
 4. Sau khi điền URL `/exec` vào frontend, mở đúng URL Pages và thử đăng ký, xác minh email, đăng nhập, xem đơn. Trình duyệt cần đọc được phản hồi JSON sau chuyển hướng của Apps Script. Nếu gặp lỗi mạng tại bước này, kiểm tra quyền Web App và lỗi CORS trong DevTools với chính URL triển khai.
@@ -41,5 +41,14 @@ Adapter TikTok nhận POST JSON `{ "url": "...", "tracking": "sht..." }` qua Bea
 - Trong tab **Reconciliation**, nhập dữ liệu đã kiểm tra từ báo cáo của sàn hoặc mạng affiliate. Dùng đúng mã theo dõi `tracking` do web tạo, mã đơn của sàn, ngày đặt và `commissionVnd` là hoa hồng VND thực nhận. Các trạng thái là `ordered`, `pending`, `approved` và `rejected`. Chạy `processReconciliation` và xem cột `imported`. Đánh dấu `approved` sau khi xác nhận đủ điều kiện chi. Khi nhập đợt điều chỉnh, thêm dòng mới.
 - Tab **Cashouts** chứa các yêu cầu chờ chuyển khoản. Sau khi chuyển khoản thực tế hoặc quyết định từ chối, nhập mã yêu cầu và trạng thái `paid` hoặc `rejected` trong **Transfers**, kèm mã giao dịch ngân hàng nếu đã chi, rồi chạy `processTransfers`. Bản đầu dùng chuyển khoản do người vận hành thực hiện. Số dư được giữ ngay khi có yêu cầu và hoàn về số dư nếu yêu cầu được từ chối.
 - Tab **Support** nhận yêu cầu từ ứng dụng. Nội dung điều khoản và bảo mật trong giao diện cần được cập nhật theo thông tin bên vận hành trước khi nhận người dùng thật.
+
+## Điểm danh và vòng quay
+
+- App tính ngày theo giờ Việt Nam. Mỗi ngày điểm danh được một lượt quay. Lượt chưa dùng được giữ lại. Mỗi mốc 10 ngày liên tiếp nhận một quà chuỗi. Bỏ qua một ngày thì chuỗi bắt đầu lại.
+- Chỉnh ở tab **Phần thưởng** trong workbook đang dùng. Mỗi dòng cần một **Mã** khác nhau. Dùng `quay` cho phần thưởng quay và `chuoi_10` cho quà chuỗi. Mỗi vòng quay dùng các dòng đã bật cùng trọng số dương. Xác suất bằng trọng số chia cho tổng trọng số. Quà chuỗi dùng dòng `chuoi_10` đang bật đầu tiên.
+- **Điểm** thuộc chương trình điểm danh và tách khỏi số dư hoàn tiền. Đối với voucher hoặc hiện vật, đặt tên quà, có thể để 0 điểm và cấp quà theo tab nhật ký **Attendance**. Đổi phần thưởng áp dụng cho lượt sau. Kết quả trước đó được lưu theo tên và điểm tại thời điểm nhận.
+- Để nâng cấp workbook đã chạy, lưu mã mới rồi chạy `setupAttendance` trong Apps Script trước khi cập nhật phiên bản Web App. Hàm chỉ thêm và định dạng hai tab mới, giữ dữ liệu hiện có.
+
+Phiên mới có hiệu lực 30 ngày. Trình duyệt lưu mã phiên và tên hiển thị để khôi phục đăng nhập và hiện lời chào khi mở lại. Đăng xuất hoặc đặt lại mật khẩu thu hồi phiên trên máy chủ khi kết nối khả dụng.
 
 Chạy `npm test` để kiểm tra việc tạo link, mã theo dõi, phân quyền theo người dùng, đối soát và các giao dịch rút tiền.

@@ -1,12 +1,16 @@
-import { call, derive, live, platformFor, random } from "./api.js?v=3";
-import { config } from "./config.js?v=3";
+import { call, derive, live, platformFor, random } from "./api.js?v=4";
+import { attendanceContent, animateWheel } from "./attendance.js?v=4";
+import { config } from "./config.js?v=4";
 
 const root = document.querySelector("#app");
 const panel = document.querySelector("#panel");
 const notice = document.querySelector("#notice");
 const sessionKey = live ? "sht-session" : "sht-demo-session";
-const state = { token: sessionStorage.getItem(sessionKey) || "", auth: "login", tab: "home", filter: "all", providers: {}, dash: null, result: null, url: "", read: new Set(), cashoutId: "" };
+const savedSession = readSavedSession();
+const state = { token: savedSession.token, rememberedName: savedSession.name, auth: "login", tab: "home", filter: "all", dash: null, result: null, url: "", read: new Set(), cashoutId: "", attendance: newAttendanceState() };
 let toastTimer;
+let authBusy = false;
+let recoverGoogleButton;
 
 const iconPaths = {
   bag: '<path d="M5 8h14l1 13H4L5 8Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/>',
@@ -22,6 +26,7 @@ const iconPaths = {
   bank: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18m-14 5h4"/>',
   coin: '<circle cx="12" cy="12" r="9"/><path d="M16 10a4 4 0 1 0 0 4m0-7v3h-3"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  calendar: '<rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6m8-6v6M4 11h16m-12 5 2 2 5-4"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l1 3 3 1 3 3v4l-3 1-1 3-3 3h-4l-1-3-3-1-3-3v-4l3-1 1-3z"/>',
@@ -47,6 +52,12 @@ const demoBadge = () => live ? "" : '<p class="demo">Bản dùng thử · Dữ l
 const field = (label, name, attrs = "", value = "") => `<label class="field"><span>${label}</span><input name="${name}" ${attrs} value="${html(value)}"></label>`;
 const message = '<p class="error" data-error role="alert" hidden></p>';
 const action = (label, attrs, type = "secondary") => `<button class="btn ${type}" ${attrs}>${label}</button>`;
+const spinner = '<span class="spinner" aria-hidden="true"></span>';
+const authWaitLabels = { login: "Đang đăng nhập…", register: "Đang tạo tài khoản…", forgot: "Đang gửi…", reset: "Đang lưu…" };
+
+function newAttendanceState() {
+  return { data: null, error: "", busy: false, loading: false, result: null, requestId: "", angle: 0 };
+}
 
 function loginScreen() {
   const mode = state.auth;
@@ -89,7 +100,9 @@ function resultCard() {
 }
 
 function home() {
-  return `<section class="hero"><div class="hero-copy"><h2>Dán link mua sắm, nhận hoàn tiền</h2><p>Mua trên Shopee và TikTok Shop.</p></div>
+  const name = state.dash.user.name.trim();
+  return `<h1 class="home-greeting">${name ? `Xin chào, ${html(name)}!` : "Xin chào!"}</h1>
+    <section class="hero"><div class="hero-copy"><h2>Dán link mua sắm, nhận hoàn tiền</h2><p>Mua trên Shopee và TikTok Shop.</p></div>
     <img class="hero-art" src="assets/shopping-hero.webp" width="560" height="420" alt=""></section>
     <form class="card converter" data-form="link"><div class="input-line">${icon("link")}
       <input name="url" aria-label="Link Shopee hoặc TikTok Shop" inputmode="url" autocomplete="off" placeholder="Dán link Shopee hoặc TikTok" value="${html(state.url)}" maxlength="2048" required>
@@ -148,11 +161,13 @@ function account() {
 
 function render() {
   if (!state.dash) { root.innerHTML = loginScreen(); return; }
-  const tabs = [["home", "Trang chủ", "home"], ["orders", "Đơn hàng", "orders"], ["account", "Tài khoản", "user"]];
+  const tabs = [["home", "Trang chủ", "home"], ["orders", "Đơn hàng", "orders"], ["attendance", "Điểm danh", "calendar"], ["account", "Tài khoản", "user"]];
+  const headings = { orders: "Theo dõi đơn hàng", attendance: "Điểm danh", account: "Tài khoản" };
+  const views = { home, orders, account, attendance: () => attendanceContent(state.attendance, { escape: html, formatDate: date, icon }) };
   const unread = state.dash.notifications.some(row => !state.read.has(row.id));
-  root.innerHTML = `<div class="shell"><header class="topbar">${state.tab === "home" ? brand() : `<h1>${state.tab === "orders" ? "Theo dõi đơn hàng" : "Tài khoản"}</h1>`}
+  root.innerHTML = `<div class="shell"><header class="topbar">${state.tab === "home" ? brand() : `<h1>${headings[state.tab]}</h1>`}
     <button class="icon-btn" aria-label="Thông báo" data-action="open" data-panel="notifications">${icon("bell")}${unread ? '<span class="dot"></span>' : ""}</button></header>
-    <main class="main">${demoBadge()}${({ home, orders, account })[state.tab]()}</main>
+    <main class="main">${demoBadge()}${views[state.tab]()}</main>
     <nav class="tabs" aria-label="Điều hướng chính">${tabs.map(([key, label, symbol]) => `<button data-action="tab" data-tab="${key}" ${state.tab === key ? 'aria-current="page"' : ""}><span class="tab-icon">${icon(symbol)}</span>${label}</button>`).join("")}</nav></div>`;
 }
 
@@ -198,23 +213,158 @@ async function copy(value) {
   if (!success) throw new Error("Trình duyệt chưa cho phép sao chép.");
 }
 
-function setSession(token) {
-  state.token = token || "";
-  if (state.token) sessionStorage.setItem(sessionKey, state.token);
-  else sessionStorage.removeItem(sessionKey);
+function readSavedSession() {
+  try {
+    const record = JSON.parse(localStorage.getItem(sessionKey) || "null");
+    if (typeof record?.token === "string" && record.token) return { token: record.token, name: String(record.name || "").slice(0, 65) };
+  } catch {}
+  try { return { token: sessionStorage.getItem(sessionKey) || "", name: "" }; }
+  catch { return { token: "", name: "" }; }
 }
 
-async function enter(token) {
-  state.dash = await call("dashboard", {}, token);
-  setSession(token);
+function setSession(token, name = "") {
+  state.token = token || "";
+  state.rememberedName = name;
+  try {
+    if (token) localStorage.setItem(sessionKey, JSON.stringify({ token, name }));
+    else localStorage.removeItem(sessionKey);
+    sessionStorage.removeItem(sessionKey);
+  } catch {
+    try {
+      if (token) sessionStorage.setItem(sessionKey, token);
+      else sessionStorage.removeItem(sessionKey);
+    } catch {}
+  }
+}
+
+function endLocalSession() {
+  setSession("");
+  state.dash = null;
+  state.attendance = newAttendanceState();
+  state.auth = "login";
+  panel.close();
+  render();
+}
+
+async function enter(token, dashboard) {
+  state.dash = dashboard || await call("dashboard", {}, token);
+  setSession(token, state.dash.user.name);
   state.tab = "home";
   state.filter = "all";
   state.result = null;
   state.url = "";
+  state.attendance = newAttendanceState();
   state.read.clear();
   render();
   window.scrollTo(0, 0);
 }
+
+function loadingButton(button, label) {
+  if (!button) return () => {};
+  const previous = button.innerHTML;
+  button.disabled = true;
+  if (label) {
+    button.setAttribute("aria-busy", "true");
+    button.innerHTML = `${spinner}<span>${label}</span>`;
+  }
+  return () => {
+    button.innerHTML = previous;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  };
+}
+
+function showRestore(error = "") {
+  root.innerHTML = `<main class="shell"><div class="boot-view">${brand()}<h1>Chào mừng trở lại!</h1>
+    ${state.rememberedName ? `<p class="boot-name">${html(state.rememberedName)}</p>` : ""}
+    ${error ? `<p class="error" role="alert">${html(error)}</p><button class="btn primary" data-action="restore-session">Thử lại</button><button class="text-button" data-action="forget-session">Về trang đăng nhập</button>`
+      : `<p class="wait-line" role="status">${spinner}Đang khôi phục đăng nhập…</p>`}</div></main>`;
+}
+
+async function restoreSession() {
+  const token = state.token;
+  showRestore();
+  try {
+    const dashboard = await call("dashboard", {}, token);
+    if (state.token === token) await enter(token, dashboard);
+  }
+  catch (error) {
+    if (state.token !== token) return;
+    if (error.code === "session") { endLocalSession(); toast(error.message); }
+    else showRestore(error.message);
+  }
+}
+
+async function loadAttendance() {
+  const view = state.attendance;
+  if (view.loading || view.busy) return;
+  view.loading = true;
+  view.error = "";
+  try { view.data = await call("attendance.view", {}, state.token); }
+  catch (error) {
+    if (state.attendance !== view) return;
+    if (error.code === "session") { endLocalSession(); toast(error.message); return; }
+    view.error = error.message;
+    if (view.data) toast(error.message);
+  } finally {
+    view.loading = false;
+    if (state.attendance === view && state.tab === "attendance") render();
+  }
+}
+
+async function attendanceAction(button, spin) {
+  const view = state.attendance;
+  if (view.busy || view.loading || !view.data) return;
+  view.busy = true;
+  const finish = loadingButton(button, spin ? "Đang quay…" : "Đang điểm danh…");
+  const other = root.querySelector(spin ? '[data-action="attendance-check"]' : '[data-action="attendance-spin"]');
+  const otherWasDisabled = other?.disabled;
+  if (other) other.disabled = true;
+  let refresh = false;
+  try {
+    const requestId = spin ? (view.requestId ||= random()) : undefined;
+    const next = await call(spin ? "attendance.spin" : "attendance.checkIn", { requestId }, state.token);
+    if (state.attendance !== view) return;
+    if (spin) {
+      const matchingWheel = next.prizes.length === view.data.prizes.length && next.prizes.every((prize, i) =>
+        prize.id === view.data.prizes[i].id && prize.weight === view.data.prizes[i].weight);
+      view.angle = await animateWheel(matchingWheel ? root.querySelector(".prize-wheel") : null, next.prizes, next.result.id, view.angle);
+      view.result = next.result;
+      view.requestId = "";
+    } else {
+      if (next.award) toast(`Bạn đã nhận ${next.award.name}.`);
+      else toast(next.recorded ? "Đã điểm danh và nhận một lượt quay." : "Bạn đã điểm danh hôm nay.");
+    }
+    view.data = next;
+  } catch (error) {
+    if (state.attendance !== view) return;
+    if (error.code === "session") endLocalSession();
+    if (error.code === "no_spin" || error.code === "no_prizes") refresh = true;
+    toast(error.message);
+  } finally {
+    view.busy = false;
+    finish();
+    if (other) other.disabled = otherWasDisabled;
+    if (state.attendance === view && state.tab === "attendance") {
+      render();
+      if (refresh) await loadAttendance();
+    }
+  }
+}
+
+window.addEventListener("storage", event => {
+  if (event.key === sessionKey && !event.newValue && state.token) endLocalSession();
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted && recoverGoogleButton) {
+    recoverGoogleButton();
+    recoverGoogleButton = undefined;
+    authBusy = false;
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.dash && state.tab === "attendance") void loadAttendance();
+});
 
 function showError(form, error) {
   const target = form.querySelector("[data-error]");
@@ -245,7 +395,10 @@ document.addEventListener("submit", async event => {
   event.preventDefault();
   const submit = event.submitter || form.querySelector('button[type="submit"]');
   if (submit?.disabled) return;
-  if (submit) submit.disabled = true;
+  const authLabel = authWaitLabels[form.dataset.form];
+  if (authLabel && authBusy) return;
+  if (authLabel) authBusy = true;
+  const releaseButton = loadingButton(submit, authLabel);
   form.querySelector("[data-error]")?.setAttribute("hidden", "");
   const data = Object.fromEntries(new FormData(form));
   try {
@@ -254,7 +407,8 @@ document.addEventListener("submit", async event => {
         const identifier = data.identifier.trim().toLowerCase();
         const { salt } = await call("auth.challenge", { identifier });
         const proof = await derive(data.password, salt);
-        await enter((await call("auth.login", { identifier, proof })).token);
+        const reply = await call("auth.login", { identifier, proof });
+        await enter(reply.token, reply.dashboard);
         break;
       }
       case "register": {
@@ -300,6 +454,7 @@ document.addEventListener("submit", async event => {
         break;
       case "profile":
         state.dash = await call("account.update", profileFields(data), state.token);
+        setSession(state.token, state.dash.user.name);
         panel.close();
         render();
         toast("Đã lưu cài đặt.");
@@ -311,10 +466,11 @@ document.addEventListener("submit", async event => {
         break;
     }
   } catch (error) {
-    if (error.code === "session") { setSession(""); state.dash = null; panel.close(); render(); toast(error.message); }
+    if (error.code === "session") { endLocalSession(); toast(error.message); }
     else showError(form, error);
   } finally {
-    if (submit) submit.disabled = false;
+    releaseButton();
+    if (authLabel) authBusy = false;
   }
 });
 
@@ -322,19 +478,30 @@ document.addEventListener("click", async event => {
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const mode = button.dataset.action;
+  let finishGoogle;
+  let redirecting = false;
   try {
-    if (mode.startsWith("auth-")) { state.auth = mode.slice(5); render(); return; }
+    if (mode.startsWith("auth-")) {
+      if (!authBusy) { state.auth = mode.slice(5); render(); }
+      return;
+    }
     switch (mode) {
       case "demo":
         await enter((await call("demo")).token);
         break;
       case "oauth": {
-        if (live && !state.providers.google) { toast("Đăng nhập bằng Google chưa khả dụng."); break; }
-        button.disabled = true;
+        if (authBusy) break;
+        authBusy = true;
+        finishGoogle = loadingButton(button, "Đang mở Google…");
         const verifier = random() + random();
         const reply = await call("auth.oauthStart", { provider: "google", verifier });
         if (reply.demo) await enter(reply.token);
-        else { sessionStorage.setItem("sht-oauth", verifier); window.location.assign(reply.url); }
+        else {
+          sessionStorage.setItem("sht-oauth", verifier);
+          window.location.assign(reply.url);
+          redirecting = true;
+          recoverGoogleButton = finishGoogle;
+        }
         break;
       }
       case "show-password": {
@@ -345,11 +512,21 @@ document.addEventListener("click", async event => {
         break;
       }
       case "tab":
+        if (state.tab === button.dataset.tab) break;
         state.tab = button.dataset.tab;
-        render();
-        window.scrollTo(0, 0);
-        root.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
+        {
+          const update = state.tab === "attendance" ? loadAttendance() : null;
+          render();
+          window.scrollTo(0, 0);
+          root.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
+          if (update) await update;
+        }
         break;
+      case "attendance-refresh": await loadAttendance(); break;
+      case "attendance-check": await attendanceAction(button, false); break;
+      case "attendance-spin": await attendanceAction(button, true); break;
+      case "restore-session": await restoreSession(); break;
+      case "forget-session": endLocalSession(); break;
       case "filter":
         state.filter = button.dataset.filter;
         render();
@@ -382,19 +559,19 @@ document.addEventListener("click", async event => {
         break;
       case "open": openPanel(button.dataset.panel); break;
       case "close": panel.close(); break;
-      case "logout":
-        await call("logout", {}, state.token);
-        setSession("");
-        state.dash = null;
-        state.auth = "login";
-        render();
+      case "logout": {
+        const token = state.token;
+        endLocalSession();
+        try { await call("logout", {}, token); }
+        catch (error) { if (error.code !== "session" && !state.token) toast("Đã đăng xuất trên thiết bị này. Máy chủ chưa xác nhận kết thúc phiên."); }
         break;
+      }
     }
   } catch (error) {
-    if (error.code === "session") { setSession(""); state.dash = null; render(); }
+    if (error.code === "session") endLocalSession();
     toast(error.message);
   } finally {
-    if (mode === "oauth") button.disabled = false;
+    if (finishGoogle && !redirecting) { finishGoogle(); authBusy = false; }
   }
 });
 
@@ -411,7 +588,6 @@ async function initialize() {
     history.replaceState(null, "", location.pathname);
   }
   try {
-    state.providers = (await call("public")).providers;
     if (live && fragment.has("reset")) {
       state.auth = "reset";
       state.ticket = fragment.get("reset");
@@ -422,13 +598,13 @@ async function initialize() {
       const verifier = sessionStorage.getItem("sht-oauth") || "";
       sessionStorage.removeItem("sht-oauth");
       const reply = await call("auth.oauthFinish", { code: query.get("code"), state: query.get("state"), verifier });
-      await enter(reply.token);
+      await enter(reply.token, reply.dashboard);
       return;
     } else if (live && query.has("error")) {
       sessionStorage.removeItem("sht-oauth");
       toast("Phiên đăng nhập đã hủy.");
     } else if (state.token) {
-      await enter(state.token);
+      await restoreSession();
       return;
     }
   } catch (error) {

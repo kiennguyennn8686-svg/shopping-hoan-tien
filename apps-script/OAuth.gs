@@ -48,16 +48,17 @@ function oauthFinish_(data) {
   const expectedIssuer = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
   if (!expectedIssuer || claims.aud !== clientId || claims.nonce !== nonce || !claims.sub || !(Number(claims.exp) * 1000 > Date.now())) fail_("Phiên đăng nhập không hợp lệ.");
   const providerKey = "google:" + digest_(claims.sub);
-  return locked_(() => {
+  const result = locked_(() => {
     const users = read_("Users");
     const existing = users.find(row => row.providerKey === providerKey && row.verified);
-    if (existing) return newSession_(existing.id);
+    if (existing) return { user: existing, session: newSession_(existing.id) };
     if (claims.email_verified !== true && claims.email_verified !== "true") fail_("Nhà cung cấp chưa xác minh email của bạn.");
     const email = email_(claims.email);
     if (users.some(row => row.email === email)) fail_("Email đã có tài khoản. Vui lòng đăng nhập bằng cách đã đăng ký.");
     const name = String(claims.name || email.split("@")[0]).trim().slice(0, 65) || "Người mua";
     const user = { id: random_(), name, email, verified: true, providerKey };
     append_("Users", user);
-    return newSession_(user.id);
+    return { user, session: newSession_(user.id) };
   });
+  return { ...result.session, dashboard: dashboard_(result.user) };
 }
