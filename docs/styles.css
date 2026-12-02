@@ -137,7 +137,14 @@ svg { flex: none; vertical-align: middle; }
 .muted { color: var(--muted); }
 .hint { color: var(--muted); font-size: .83rem; line-height: 1.5; }
 .social-title { text-align: center; color: var(--muted); font-size: .82rem; margin: 12px 0 8px; }
-.social button { background: white; border-color: var(--line); }
+.google-signin { gap: 10px; padding-inline: 12px; background: #fff; border-color: #747775; color: #1f1f1f; font: 500 .875rem/1.4 "Google Sans", "Segoe UI", system-ui, sans-serif; }
+.google-signin img { flex: none; width: 18px; height: 18px; }
+.google-signin:hover { background: #f8faff; }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem 1rem; margin-top: 1rem; font-size: .82rem; }
+.policy-page { padding: 1.4rem; line-height: 1.65; }
+.policy-page h1 { font-size: 1.6rem; margin: 1rem 0; }
+.policy-page h2 { font-size: 1.1rem; margin-top: 1.2rem; }
+.policy-page p { margin-top: .5rem; }
 .notify-item { padding: 10px 0; border-bottom: 1px solid var(--line); line-height: 1.5; }
 #notice { position: fixed; z-index: 10; bottom: calc(70px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; background: #33231d; color: white; box-shadow: var(--shadow); border-radius: 10px; font-size: .88rem; text-align: center; }
 dialog { width: min(calc(100% - 26px),470px); max-height: calc(100dvh - 30px); border: 1px solid var(--line); border-radius: 20px; padding: 16px; color: var(--ink); }

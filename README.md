@@ -4,7 +4,7 @@ Webapp ưu tiên điện thoại, dùng GitHub Pages cho giao diện và Google 
 
 ## Xem thử
 
-Tại thư mục dự án, chạy `npm run dev` rồi mở `http://127.0.0.1:4173/`. Chọn **Dùng thử với dữ liệu mẫu**. Bạn có thể dán link, sao chép hoặc mở link sản phẩm, xem các trạng thái đơn, mở ví và gửi yêu cầu rút mẫu. Bản thử mô phỏng đăng nhập Google và Apple, thư đặt lại mật khẩu, đơn hàng và chuyển khoản.
+Tại thư mục dự án, chạy `npm run dev` rồi mở `http://127.0.0.1:4173/`. Chọn **Dùng thử với dữ liệu mẫu**. Bạn có thể dán link, sao chép hoặc mở link sản phẩm, xem các trạng thái đơn, mở ví và gửi yêu cầu rút mẫu. Bản thử mô phỏng đăng nhập Google, thư đặt lại mật khẩu, đơn hàng và chuyển khoản.
 
 ## GitHub Pages
 
@@ -28,13 +28,12 @@ Các khóa và mã bí mật chỉ nhập trong **Script properties**. `setup` t
 | `SHOPEE_APP_ID`, `SHOPEE_SECRET` | Tạo link Shopee thật, cho tài khoản được duyệt API và chiến dịch cashback |
 | `CASHBACK_PERCENT` | Phần trăm hoa hồng chia cho người mua. Bản đầu mặc định 60% |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth Web Application. Đăng ký đúng `SITE_URL` ở phần Authorized redirect URIs |
-| `APPLE_CLIENT_ID`, `APPLE_CLIENT_SECRET` | Apple Services ID và JWT client secret còn hạn. Đăng ký domain và return URL `SITE_URL` trong Apple Developer |
 | `TIKTOK_PROVIDER_URL`, `TIKTOK_PROVIDER_TOKEN` | URL và token của adapter từ mạng affiliate được cấp quyền chạy cashback TikTok Shop |
 | `TIKTOK_LINK_HOSTS` | Danh sách host HTTPS riêng của mạng affiliate, phân cách bằng dấu phẩy nếu adapter trả link qua tên miền riêng |
 
 Adapter TikTok nhận POST JSON `{ "url": "...", "tracking": "sht..." }` qua Bearer token và trả `{ "url": "https://...", "estimatedCommissionVnd": 12000 }`; trường ước tính tùy chọn. Adapter cần gắn nguyên mã `tracking` vào đơn và báo cáo đối soát. Cổng creator/seller thông thường cần được xác nhận quyền cashback trước khi sử dụng.
 
-[Apps Script Web Apps](https://developers.google.com/apps-script/guides/web) · [Google OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [Apple Sign in](https://developer.apple.com/documentation/signinwithapple/configuring-your-webpage-for-sign-in-with-apple) · [Shopee Open API](https://open-api.affiliate.shopee.vn/explorer/v2)
+[Apps Script Web Apps](https://developers.google.com/apps-script/guides/web) · [Google OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [Shopee Open API](https://open-api.affiliate.shopee.vn/explorer/v2)
 
 ## Đối soát và rút tiền
 

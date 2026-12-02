@@ -1,5 +1,5 @@
-import { call, derive, live, platformFor, random } from "./api.js?v=2";
-import { config } from "./config.js?v=2";
+import { call, derive, live, platformFor, random } from "./api.js?v=3";
+import { config } from "./config.js?v=3";
 
 const root = document.querySelector("#app");
 const panel = document.querySelector("#panel");
@@ -7,7 +7,6 @@ const notice = document.querySelector("#notice");
 const sessionKey = live ? "sht-session" : "sht-demo-session";
 const state = { token: sessionStorage.getItem(sessionKey) || "", auth: "login", tab: "home", filter: "all", providers: {}, dash: null, result: null, url: "", read: new Set(), cashoutId: "" };
 let toastTimer;
-let applePreparation;
 
 const iconPaths = {
   bag: '<path d="M5 8h14l1 13H4L5 8Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/>',
@@ -67,11 +66,13 @@ function loginScreen() {
     ${mode === "login" ? '<p class="intro">Tạo link mua hàng Shopee hoặc TikTok Shop và theo dõi tiền hoàn ở một nơi.</p>' : ""}
     ${demoBadge()}
     <form class="stack" data-form="${mode}">${message}${forms[mode]}</form>
-    ${mode === "login" ? `<p class="social-title">Hoặc đăng nhập nhanh với</p><div class="btn-row social">
-      ${action('<strong style="color:#245dc1">G</strong> Google', 'data-action="oauth" data-provider="google"')}
-      ${action("Apple", 'data-action="oauth" data-provider="apple"')}</div>
+    ${mode === "login" ? `<p class="social-title">Hoặc đăng nhập nhanh</p>
+      <button type="button" class="btn wide google-signin" data-action="oauth">
+        <img src="assets/google-g.png" width="18" height="18" alt="">Đăng nhập bằng Google
+      </button>
       ${!live ? '<button class="text-button wide" style="text-align:center" data-action="demo">Dùng thử với dữ liệu mẫu</button>' : ""}
     ` : '<button class="text-button wide" style="text-align:center" data-action="auth-login">Về trang đăng nhập</button>'}
+    <nav class="auth-links" aria-label="Thông tin dịch vụ"><a href="privacy.html">Chính sách bảo mật</a><a href="terms.html">Điều khoản sử dụng</a></nav>
   </div></main>`;
 }
 
@@ -203,41 +204,6 @@ function setSession(token) {
   else sessionStorage.removeItem(sessionKey);
 }
 
-function prewarmApple() {
-  if (!live || !state.providers.apple || applePreparation) return;
-  const verifier = random() + random();
-  const sdk = window.AppleID ? Promise.resolve() : new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js";
-    script.onload = resolve;
-    script.onerror = () => { script.remove(); reject(new Error("Không tải được dịch vụ Apple.")); };
-    document.head.append(script);
-  });
-  applePreparation = { loading: true };
-  Promise.all([sdk, call("auth.oauthStart", { provider: "apple", verifier })]).then(([, reply]) => {
-    applePreparation = { reply, verifier, time: Date.now() };
-  }).catch(() => { applePreparation = null; });
-}
-
-async function signInApple() {
-  if (!applePreparation?.reply || Date.now() - applePreparation.time > 13 * 60000) {
-    if (!applePreparation?.loading) { applePreparation = null; prewarmApple(); }
-    throw new Error("Đang chuẩn bị đăng nhập Apple. Hãy bấm lại sau ít giây.");
-  }
-  const { reply, verifier } = applePreparation;
-  applePreparation = null;
-  window.AppleID.auth.init({ ...reply, scope: "name email", usePopup: true });
-  try {
-    const { authorization, user } = await window.AppleID.auth.signIn();
-    if (authorization.state !== reply.state) throw new Error("Phiên đăng nhập không hợp lệ.");
-    const name = [user?.name?.firstName, user?.name?.lastName].filter(Boolean).join(" ");
-    await enter((await call("auth.oauthFinish", { code: authorization.code, state: reply.state, verifier, name })).token);
-  } catch (error) {
-    prewarmApple();
-    throw error instanceof Error ? error : new Error("Chưa hoàn tất đăng nhập Apple.");
-  }
-}
-
 async function enter(token) {
   state.dash = await call("dashboard", {}, token);
   setSession(token);
@@ -357,18 +323,16 @@ document.addEventListener("click", async event => {
   if (!button) return;
   const mode = button.dataset.action;
   try {
-    if (mode.startsWith("auth-")) { state.auth = mode.slice(5); render(); if (state.auth === "login") prewarmApple(); return; }
+    if (mode.startsWith("auth-")) { state.auth = mode.slice(5); render(); return; }
     switch (mode) {
       case "demo":
         await enter((await call("demo")).token);
         break;
       case "oauth": {
-        const { provider } = button.dataset;
-        if (live && !state.providers[provider]) { toast("Đăng nhập qua nhà cung cấp này chưa được cấu hình."); break; }
+        if (live && !state.providers.google) { toast("Đăng nhập bằng Google chưa khả dụng."); break; }
         button.disabled = true;
-        if (live && provider === "apple") { await signInApple(); break; }
         const verifier = random() + random();
-        const reply = await call("auth.oauthStart", { provider, verifier });
+        const reply = await call("auth.oauthStart", { provider: "google", verifier });
         if (reply.demo) await enter(reply.token);
         else { sessionStorage.setItem("sht-oauth", verifier); window.location.assign(reply.url); }
         break;
@@ -424,7 +388,6 @@ document.addEventListener("click", async event => {
         state.dash = null;
         state.auth = "login";
         render();
-        prewarmApple();
         break;
     }
   } catch (error) {
@@ -473,7 +436,6 @@ async function initialize() {
     toast(error.message);
   }
   render();
-  if (state.auth === "login") prewarmApple();
 }
 
 initialize();

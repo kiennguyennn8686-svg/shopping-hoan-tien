@@ -1,4 +1,4 @@
-import { config } from "./config.js?v=2";
+import { config } from "./config.js?v=3";
 
 export const live = Boolean(config.apiUrl);
 const storageKey = "shopping-hoan-tien-v1";
@@ -43,7 +43,7 @@ function demoCall(action, data, token) {
   const identifier = String(data.identifier || "").trim().toLowerCase();
   const findAccount = () => db.accounts.find(row => row.email === identifier || row.phone && row.phone === identifier);
   const loginReply = row => ({ token: row.id });
-  if (action === "public") return { providers: { google: true, apple: true } };
+  if (action === "public") return { providers: { google: true } };
   if (action === "demo") return loginReply(example);
   if (action === "auth.challenge") return { salt: findAccount()?.salt || random() };
   if (action === "auth.login") {
