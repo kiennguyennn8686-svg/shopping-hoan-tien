@@ -19,7 +19,9 @@ Tại thư mục dự án, chạy `npm run dev` rồi mở `http://127.0.0.1:417
 1. Tạo dự án Apps Script độc lập. Thêm các tệp `Code.gs`, `Affiliate.gs`, `OAuth.gs` và `Attendance.gs` từ thư mục `apps-script`. Trong **Project Settings**, bật hiển thị tệp kê khai rồi cập nhật `appsscript.json`.
 2. Trong **Script properties**, đặt `SITE_URL` bằng URL Pages có dấu `/` cuối. Nếu dùng Google Sheets có sẵn, đặt thêm `SPREADSHEET_ID` bằng ID sheet. Chạy hàm `setup` và cấp quyền. Nếu thiếu ID, script tạo một workbook mới và in URL vào nhật ký thực thi.
 3. Chọn **Deploy → New deployment → Web app**, chạy dưới tài khoản sở hữu script và cấp truy cập **Anyone** cho web app. Giữ quyền của workbook ở chế độ riêng tư. Nếu quản trị viên Google Workspace chặn truy cập công khai, cần một tài khoản được cấp quyền triển khai kiểu này.
-4. Sau khi điền URL `/exec` vào frontend, mở đúng URL Pages và thử đăng ký, xác minh email, đăng nhập, xem đơn. Trình duyệt cần đọc được phản hồi JSON sau chuyển hướng của Apps Script. Nếu gặp lỗi mạng tại bước này, kiểm tra quyền Web App và lỗi CORS trong DevTools với chính URL triển khai.
+4. Sau khi điền URL `/exec` vào frontend, mở đúng URL Pages và thử đăng ký bằng tên người dùng, đăng nhập và xem đơn. Nếu nhập email khôi phục khi đăng ký, người dùng cần xác minh email trước khi đăng nhập. Trình duyệt cần đọc được phản hồi JSON sau chuyển hướng của Apps Script.
+
+Khi cập nhật một Apps Script đang chạy từ trước, chạy `setupUsernames` trong trình soạn thảo trước khi tạo phiên bản triển khai mới. Hàm bổ sung cột `username` vào cuối tab `Users`. Tài khoản cũ dùng liên kết **Đăng nhập tài khoản cũ bằng email hoặc số điện thoại**, rồi chọn tên người dùng trong **Cài đặt tài khoản**. Tài khoản tạo bằng Google tiếp tục đăng nhập bằng Google.
 
 Các khóa và mã bí mật chỉ nhập trong **Script properties**. `setup` tự tạo `APP_PEPPER`; giữ giá trị này ổn định để mật khẩu đã đăng ký tiếp tục hoạt động.
 

@@ -19,9 +19,10 @@ test("demo account, link and cashout flows are isolated and persist expected sta
   const { token: demo } = await call("demo");
   const salt = random();
   const proof = await derive("mat-khau-test-2026", salt);
-  const { token } = await call("auth.register", { name: "Thử nghiệm", email: "test@example.com", phone: "", proof, salt });
-  assert.equal((await call("auth.challenge", { identifier: "test@example.com" })).salt, salt);
-  assert.equal((await call("auth.login", { identifier: "test@example.com", proof })).token, token);
+  const { token } = await call("auth.register", { name: "Thử nghiệm", username: "mua.sam", phone: "", proof, salt });
+  assert.equal((await call("auth.challenge", { username: "MUA.SAM" })).salt, salt);
+  assert.equal((await call("auth.login", { username: "mua.sam", proof })).token, token);
+  assert.equal((await call("dashboard", {}, token)).user.username, "mua.sam");
   assert.equal((await call("dashboard", {}, token)).orders.length, 0);
   assert.equal((await call("affiliate.create", { url: "https://shopee.vn/product/123/456" }, token)).example, true);
   const request = { requestId: random(), amount: 10000, bank: "Ngân hàng mẫu" };
@@ -37,10 +38,12 @@ test("demo account, link and cashout flows are isolated and persist expected sta
 
 function backend() {
   const tables = Object.fromEntries(["Users", "Sessions", "Tickets", "Links", "Orders", "Cashouts", "Support", "Reconciliation", "Transfers", "Attendance", "Phần thưởng"].map(name => [name, []]));
-  const props = { SHOPEE_APP_ID: "app", SHOPEE_SECRET: "test-shopee-secret", CASHBACK_PERCENT: "60" };
+  const props = { SHOPEE_APP_ID: "app", SHOPEE_SECRET: "test-shopee-secret", CASHBACK_PERCENT: "60", SITE_URL: "https://example.invalid/" };
+  const mail = [];
   let request;
   const context = vm.createContext({
     console,
+    MailApp: { sendEmail: (address, subject, body) => mail.push({ address, subject, body }) },
     Utilities: { getUuid: random },
     UrlFetchApp: {
       fetch(url, options) {
@@ -60,10 +63,56 @@ function backend() {
     locked_: fn => fn(),
     throttle_: () => {},
     prop_: name => props[name] || "",
-    digest_: value => createHash("sha256").update(value).digest("hex")
+    digest_: value => createHash("sha256").update(value).digest("hex"),
+    seal_: value => createHash("sha256").update("test-pepper:" + value).digest("hex")
   });
-  return { context, tables, request: () => request };
+  return { context, tables, mail, request: () => request };
 }
+
+test("usernames work without email and legacy accounts keep their data after choosing a username", () => {
+  const { context, tables, mail } = backend();
+  const credentials = { salt: "a".repeat(32), proof: "b".repeat(64) };
+  const registration = { name: "Người mua", username: "Mua.Sam", ...credentials };
+  const { token, dashboard } = context.register_(registration);
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(dashboard.user.username, "mua.sam");
+  assert.equal(mail.length, 0);
+  assert.equal(context.authChallenge_({ username: "MUA.SAM" }).salt, credentials.salt);
+  assert.equal(context.login_({ username: "Mua.Sam", proof: credentials.proof }).dashboard.user.username, "mua.sam");
+  assert.throws(() => context.login_({ username: "Mua.Sam", proof: "c".repeat(64) }), /mật khẩu chưa đúng/);
+  assert.throws(() => context.register_(registration), /đã được sử dụng/);
+  assert.throws(() => context.register_({ ...registration, username: "@mua.sam" }), /3–30 ký tự/);
+  context.register_({ ...registration, username: "mua-khac" });
+
+  context.append_("Users", { id: "legacy", email: "old@example.invalid", phone: "0912345678", name: "Tài khoản cũ", verified: true,
+    salt: credentials.salt, verifier: context.seal_("password:" + credentials.proof) });
+  context.append_("Orders", { userId: "legacy", id: "one", status: "approved", amount: 12000 });
+  const legacy = context.login_({ identifier: "old@example.invalid", proof: credentials.proof });
+  assert.equal(legacy.dashboard.user.canSetUsername, true);
+  const legacyUser = context.session_(legacy.token).user;
+  assert.throws(() => context.updateAccount_(legacyUser, { name: legacyUser.name, phone: legacyUser.phone, username: "mua.sam" }), /đã được sử dụng/);
+  context.updateAccount_(legacyUser, { name: legacyUser.name, phone: legacyUser.phone, username: "tai-khoan-cu" });
+  assert.throws(() => context.login_({ identifier: "old@example.invalid", proof: credentials.proof }), /tài khoản cũ chưa đúng/);
+  assert.equal(context.login_({ username: "tai-khoan-cu", proof: credentials.proof }).dashboard.available, 12000);
+  assert.equal(tables.Users.find(row => row.id === "legacy").email, "old@example.invalid");
+});
+
+test("optional recovery email must be verified and can reset a username account", () => {
+  const { context, mail } = backend();
+  const credentials = { salt: "a".repeat(32), proof: "b".repeat(64) };
+  const username = "mua-dien-thoai";
+  const email = "recovery@example.invalid";
+  const result = context.register_({ name: "Người mua", username, email, ...credentials });
+  assert.equal(result.verificationRequired, true);
+  assert.throws(() => context.login_({ username, proof: credentials.proof }), /xác minh email/);
+  context.verify_({ ticket: mail[0].body.split("#verify=")[1] });
+  const { token } = context.login_({ username, proof: credentials.proof });
+  context.forgot_({ email });
+  const proof = "c".repeat(64);
+  context.reset_({ ticket: mail[1].body.split("#reset=")[1], salt: "d".repeat(32), proof });
+  assert.throws(() => context.session_(token), /Phiên đã hết/);
+  assert.equal(context.login_({ username, proof }).dashboard.user.email, email);
+});
 
 test("Shopee requests are signed and contain an opaque tracked Sub ID", () => {
   const { context, tables, request } = backend();

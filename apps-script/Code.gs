@@ -1,5 +1,5 @@
 const SCHEMA = {
-  Users: ["id", "name", "email", "phone", "salt", "verifier", "verified", "providerKey"],
+  Users: ["id", "name", "email", "phone", "salt", "verifier", "verified", "providerKey", "username"],
   Sessions: ["hash", "userId", "expires"],
   Tickets: ["hash", "purpose", "subject", "verifier", "expires"],
   Links: ["tracking", "userId", "platform", "url", "affiliateUrl", "createdAt"],
@@ -36,7 +36,9 @@ function setup() {
 function prepareSheet_(book, name, headers) {
   const tab = book.getSheetByName(name) || book.insertSheet(name);
   const header = tab.getRange(1, 1, 1, headers.length);
-  if (tab.getLastRow() && JSON.stringify(header.getValues()[0]) !== JSON.stringify(headers)) {
+  const current = header.getValues()[0];
+  const previousUsers = name === "Users" && current.every((value, i) => value === (headers[i] === "username" ? "" : headers[i]));
+  if (tab.getLastRow() && !previousUsers && JSON.stringify(current) !== JSON.stringify(headers)) {
     throw new Error("Tiêu đề trang " + name + " không đúng với cấu trúc ứng dụng.");
   }
   header.setValues([headers]).setBackground("#a9320e").setFontColor("#ffffff").setFontWeight("bold");
@@ -46,6 +48,10 @@ function prepareSheet_(book, name, headers) {
     if (index >= 0) tab.getRange(2, index + 1, tab.getMaxRows() - 1, 1).setNumberFormat("@");
   }
   return tab;
+}
+
+function setupUsernames() {
+  locked_(() => prepareSheet_(SpreadsheetApp.openById(prop_("SPREADSHEET_ID")), "Users", SCHEMA.Users));
 }
 
 function doGet() {
@@ -181,9 +187,22 @@ function phone_(value) {
   return canonical;
 }
 
-function identity_(input) {
-  const identifier = clean_(input, 3, 160).toLowerCase();
-  return identifier.includes("@") ? identifier : phone_(identifier);
+function username_(value) {
+  const username = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!/^[a-z][a-z0-9._-]{2,29}$/.test(username)) fail_("Tên người dùng phải có 3–30 ký tự, bắt đầu bằng chữ cái và chỉ dùng chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.");
+  return username;
+}
+
+function loginIdentity_(data) {
+  if (data.username !== undefined) return { username: username_(data.username) };
+  const input = clean_(data.identifier, 3, 160).toLowerCase();
+  return { identifier: input.includes("@") ? input : phone_(input) };
+}
+
+function loginUser_(rows, { username, identifier }) {
+  if (username) return rows.find(row => row.username === username);
+  return rows.find(row => !row.username && row.verified && (row.email === identifier || row.phone === identifier)) ||
+    rows.find(row => !row.username && row.email === identifier);
 }
 
 function random_() {
@@ -227,11 +246,11 @@ function throttle_(key, max, seconds) {
 }
 
 function authChallenge_(data) {
-  const identifier = identity_(data.identifier);
-  throttle_("challenge:" + identifier, 20, 300);
-  const rows = read_("Users");
-  const user = rows.find(row => row.verified && (row.email === identifier || row.phone === identifier)) || rows.find(row => row.email === identifier);
-  return { salt: user?.salt || seal_("salt:" + identifier).slice(0, 32) };
+  const identity = loginIdentity_(data);
+  const key = identity.username || identity.identifier;
+  throttle_("challenge:" + key, 20, 300);
+  const user = loginUser_(read_("Users"), identity);
+  return { salt: user?.salt || seal_("salt:" + key).slice(0, 32) };
 }
 
 function createTicket_(purpose, subject, verifier, durationMs) {
@@ -256,28 +275,31 @@ function siteUrl_() {
 }
 
 function register_(data) {
-  const email = email_(data.email);
+  const email = data.email ? email_(data.email) : "";
+  const username = data.username === undefined && email ? "" : username_(data.username);
   const phone = phone_(data.phone);
   const name = clean_(data.name, 2, 65);
   const password = password_(data);
-  const url = siteUrl_();
-  throttle_("register:" + email, 3, 3600);
-  throttle_("mail:register", 25, 3600);
-  const ticket = locked_(() => {
+  const url = email ? siteUrl_() : "";
+  throttle_("register:" + (email || username), 3, 3600);
+  throttle_(email ? "mail:register" : "register:username", email ? 25 : 60, 3600);
+  const result = locked_(() => {
     const rows = read_("Users");
-    const existing = rows.find(row => row.email === email);
+    const existing = email ? rows.find(row => row.email === email) : undefined;
     if (existing?.verified) fail_("Email đã đăng ký.");
-    if (phone && rows.some(row => row.phone === phone && row.email !== email && row.verified)) fail_("Số điện thoại đã được sử dụng.");
-    const user = { id: existing?.id || random_(), name, email, phone, ...password, verified: false };
+    if (username && rows.some(row => row.username === username && row.id !== existing?.id)) fail_("Tên người dùng đã được sử dụng.");
+    if (phone && rows.some(row => row.phone === phone && row.id !== existing?.id && row.verified)) fail_("Số điện thoại đã được sử dụng.");
+    const user = { id: existing?.id || random_(), name, username, email, phone, ...password, verified: !email };
     if (existing) {
       for (const prior of read_("Tickets").filter(row => row.subject === user.id && row.purpose === "verify" && row.expires > 0)) {
         changed_("Tickets", prior, { expires: 0 });
       }
       changed_("Users", existing, user);
     } else append_("Users", user);
-    return createTicket_("verify", user.id, "", 86400000);
+    return email ? { ticket: createTicket_("verify", user.id, "", 86400000) } : { user, session: newSession_(user.id) };
   });
-  MailApp.sendEmail(email, "Xác minh email Shopping Hoàn Tiền", "Mở liên kết để xác minh tài khoản:\n" + url + "#verify=" + ticket);
+  if (result.session) return { ...result.session, dashboard: dashboard_(result.user) };
+  MailApp.sendEmail(email, "Xác minh email Shopping Hoàn Tiền", "Mở liên kết để xác minh tài khoản:\n" + url + "#verify=" + result.ticket);
   return { verificationRequired: true };
 }
 
@@ -301,15 +323,16 @@ function newSession_(userId) {
 }
 
 function login_(data) {
-  const identifier = identity_(data.identifier);
-  throttle_("login:" + identifier, 8, 600);
-  const rows = read_("Users");
-  const user = rows.find(row => row.verified && (row.email === identifier || row.phone === identifier)) || rows.find(row => row.email === identifier);
-  if (!user || !/^[a-f0-9]{64}$/.test(data.proof || "") || !sameString_(user.verifier, seal_("password:" + data.proof))) fail_("Email, số điện thoại hoặc mật khẩu chưa đúng.");
+  const identity = loginIdentity_(data);
+  throttle_("login:" + (identity.username || identity.identifier), 8, 600);
+  const user = loginUser_(read_("Users"), identity);
+  if (!user || !/^[a-f0-9]{64}$/.test(data.proof || "") || !sameString_(user.verifier, seal_("password:" + data.proof))) {
+    fail_(identity.username ? "Tên người dùng hoặc mật khẩu chưa đúng." : "Thông tin đăng nhập tài khoản cũ chưa đúng.");
+  }
   if (!user.verified) fail_("Hãy xác minh email trước khi đăng nhập.");
   const result = locked_(() => {
     const fresh = read_("Users").find(row => row.id === user.id);
-    if (!fresh || fresh.verifier !== user.verifier) fail_("Thông tin đăng nhập vừa thay đổi. Vui lòng thử lại.");
+    if (!fresh || !fresh.verified || fresh.verifier !== user.verifier || fresh.username !== user.username) fail_("Thông tin đăng nhập vừa thay đổi. Vui lòng thử lại.");
     return { user: fresh, session: newSession_(fresh.id) };
   });
   return { ...result.session, dashboard: dashboard_(result.user) };
@@ -362,7 +385,7 @@ function dashboard_(user) {
   const notifications = orders.filter(row => ["approved", "paid"].includes(row.status)).slice(0, 10).map(row => ({
     id: row.id + row.status, title: "Đơn đã được xác nhận", text: row.title, date: row.date
   }));
-  return { user: { name: user.name, email: user.email, phone: user.phone }, orders, withdrawals, available, pending, notifications };
+  return { user: { name: user.name, email: user.email, phone: user.phone, username: user.username || "", canSetUsername: Boolean(user.verifier && !user.username) }, orders, withdrawals, available, pending, notifications };
 }
 
 function updateAccount_(user, data) {
@@ -370,8 +393,17 @@ function updateAccount_(user, data) {
   const phone = phone_(data.phone);
   return locked_(() => {
     const rows = read_("Users");
+    const fresh = rows.find(row => row.id === user.id);
+    if (!fresh) fail_("Không tìm thấy tài khoản.", "session");
     if (phone && rows.some(row => row.id !== user.id && row.verified && row.phone === phone)) fail_("Số điện thoại đã được sử dụng.");
-    return dashboard_(changed_("Users", rows.find(row => row.id === user.id), { name, phone }));
+    const changes = { name, phone };
+    if (data.username !== undefined) {
+      const username = username_(data.username);
+      if (!fresh.verifier || fresh.username && fresh.username !== username) fail_("Tên người dùng không thể thay đổi.");
+      if (rows.some(row => row.id !== user.id && row.username === username)) fail_("Tên người dùng đã được sử dụng.");
+      changes.username = username;
+    }
+    return dashboard_(changed_("Users", fresh, changes));
   });
 }
 
