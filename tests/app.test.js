@@ -19,10 +19,11 @@ test("demo account, link and cashout flows are isolated and persist expected sta
   const { token: demo } = await call("demo");
   const salt = random();
   const proof = await derive("mat-khau-test-2026", salt);
-  const { token } = await call("auth.register", { name: "Thử nghiệm", username: "mua.sam", phone: "", proof, salt });
+  const { token } = await call("auth.register", { username: "mua.sam", phone: "", proof, salt });
   assert.equal((await call("auth.challenge", { username: "MUA.SAM" })).salt, salt);
   assert.equal((await call("auth.login", { username: "mua.sam", proof })).token, token);
   assert.equal((await call("dashboard", {}, token)).user.username, "mua.sam");
+  assert.equal((await call("dashboard", {}, token)).user.name, "");
   assert.equal((await call("dashboard", {}, token)).orders.length, 0);
   assert.equal((await call("affiliate.create", { url: "https://shopee.vn/product/123/456" }, token)).example, true);
   const request = { requestId: random(), amount: 10000, bank: "Ngân hàng mẫu" };
@@ -69,32 +70,33 @@ function backend() {
   return { context, tables, mail, request: () => request };
 }
 
-test("usernames work without email and legacy accounts keep their data after choosing a username", () => {
+test("password accounts require a username and can add a name after signing up", () => {
   const { context, tables, mail } = backend();
   const credentials = { salt: "a".repeat(32), proof: "b".repeat(64) };
-  const registration = { name: "Người mua", username: "Mua.Sam", ...credentials };
+  const registration = { username: "Mua.Sam", ...credentials };
   const { token, dashboard } = context.register_(registration);
   assert.match(token, /^[a-f0-9]{64}$/);
   assert.equal(dashboard.user.username, "mua.sam");
+  assert.equal(dashboard.user.name, "");
   assert.equal(mail.length, 0);
   assert.equal(context.authChallenge_({ username: "MUA.SAM" }).salt, credentials.salt);
   assert.equal(context.login_({ username: "Mua.Sam", proof: credentials.proof }).dashboard.user.username, "mua.sam");
   assert.throws(() => context.login_({ username: "Mua.Sam", proof: "c".repeat(64) }), /mật khẩu chưa đúng/);
   assert.throws(() => context.register_(registration), /đã được sử dụng/);
   assert.throws(() => context.register_({ ...registration, username: "@mua.sam" }), /3–30 ký tự/);
+  assert.throws(() => context.register_({ email: "old@example.invalid", ...credentials }), /3–30 ký tự/);
   context.register_({ ...registration, username: "mua-khac" });
 
   context.append_("Users", { id: "legacy", email: "old@example.invalid", phone: "0912345678", name: "Tài khoản cũ", verified: true,
     salt: credentials.salt, verifier: context.seal_("password:" + credentials.proof) });
-  context.append_("Orders", { userId: "legacy", id: "one", status: "approved", amount: 12000 });
-  const legacy = context.login_({ identifier: "old@example.invalid", proof: credentials.proof });
-  assert.equal(legacy.dashboard.user.canSetUsername, true);
-  const legacyUser = context.session_(legacy.token).user;
-  assert.throws(() => context.updateAccount_(legacyUser, { name: legacyUser.name, phone: legacyUser.phone, username: "mua.sam" }), /đã được sử dụng/);
-  context.updateAccount_(legacyUser, { name: legacyUser.name, phone: legacyUser.phone, username: "tai-khoan-cu" });
-  assert.throws(() => context.login_({ identifier: "old@example.invalid", proof: credentials.proof }), /tài khoản cũ chưa đúng/);
-  assert.equal(context.login_({ username: "tai-khoan-cu", proof: credentials.proof }).dashboard.available, 12000);
-  assert.equal(tables.Users.find(row => row.id === "legacy").email, "old@example.invalid");
+  for (const identifier of ["old@example.invalid", "0912345678"]) {
+    assert.throws(() => context.authChallenge_({ identifier }), /3–30 ký tự/);
+    assert.throws(() => context.login_({ identifier, proof: credentials.proof }), /3–30 ký tự/);
+  }
+  const user = context.session_(token).user;
+  context.updateAccount_(user, { name: "Người mua", phone: "" });
+  assert.equal(context.login_({ username: "mua.sam", proof: credentials.proof }).dashboard.user.name, "Người mua");
+  assert.equal(tables.Users.find(row => row.id === user.id).username, "mua.sam");
 });
 
 test("optional recovery email must be verified and can reset a username account", () => {
@@ -102,7 +104,7 @@ test("optional recovery email must be verified and can reset a username account"
   const credentials = { salt: "a".repeat(32), proof: "b".repeat(64) };
   const username = "mua-dien-thoai";
   const email = "recovery@example.invalid";
-  const result = context.register_({ name: "Người mua", username, email, ...credentials });
+  const result = context.register_({ username, email, ...credentials });
   assert.equal(result.verificationRequired, true);
   assert.throws(() => context.login_({ username, proof: credentials.proof }), /xác minh email/);
   context.verify_({ ticket: mail[0].body.split("#verify=")[1] });

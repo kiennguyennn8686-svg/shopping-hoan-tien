@@ -1,4 +1,4 @@
-import { call, derive, live, platformFor, random } from "./api.js?v=5";
+import { call, derive, live, platformFor, random } from "./api.js?v=6";
 import { attendanceContent, animateWheel } from "./attendance.js?v=4";
 import { config } from "./config.js?v=4";
 
@@ -7,7 +7,7 @@ const panel = document.querySelector("#panel");
 const notice = document.querySelector("#notice");
 const sessionKey = live ? "sht-session" : "sht-demo-session";
 const savedSession = readSavedSession();
-const state = { token: savedSession.token, rememberedName: savedSession.name, auth: "login", legacyLogin: false, tab: "home", filter: "all", dash: null, result: null, url: "", read: new Set(), cashoutId: "", attendance: newAttendanceState() };
+const state = { token: savedSession.token, rememberedName: savedSession.name, auth: "login", tab: "home", filter: "all", dash: null, result: null, url: "", read: new Set(), cashoutId: "", attendance: newAttendanceState() };
 let toastTimer;
 let authBusy = false;
 let recoverGoogleButton;
@@ -51,8 +51,7 @@ const brand = () => `<div class="brand"><span class="mark">${icon("bag", 23)}</s
 const demoBadge = () => live ? "" : '<p class="demo">Bản dùng thử · Dữ liệu mẫu, không có giao dịch thật.</p>';
 const field = (label, name, attrs = "", value = "") => `<label class="field"><span>${label}</span><input name="${name}" ${attrs} value="${html(value)}"></label>`;
 const usernameAttrs = 'autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="30"';
-const chooseUsername = required => field("Tên người dùng", "username", usernameAttrs + ` aria-describedby="username-hint" ${required ? "required" : ""}`) +
-  '<p class="hint" id="username-hint">3–30 ký tự, bắt đầu bằng chữ cái. Dùng chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.</p>';
+const displayName = user => user.name?.trim() || user.username || "";
 const message = '<p class="error" data-error role="alert" hidden></p>';
 const action = (label, attrs, type = "secondary") => `<button class="btn ${type}" ${attrs}>${label}</button>`;
 const spinner = '<span class="spinner" aria-hidden="true"></span>';
@@ -66,14 +65,11 @@ function loginScreen() {
   const mode = state.auth;
   const title = { login: "Mua sắm thông minh, nhận hoàn tiền", register: "Tạo tài khoản", forgot: "Quên mật khẩu", reset: "Đặt lại mật khẩu", verify: "Xác minh email" }[mode];
   const password = `<div class="field"><label for="password">Mật khẩu</label><div class="password-row"><input id="password" name="password" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" maxlength="128" ${mode === "login" ? "" : 'minlength="10"'} required><button type="button" class="text-button" data-action="show-password" aria-controls="password" aria-pressed="false">Hiện</button></div></div>`;
-  const loginField = state.legacyLogin
-    ? field("Email hoặc số điện thoại", "identifier", 'autocomplete="username" autocapitalize="none" maxlength="160" required')
-    : field("Tên người dùng", "username", usernameAttrs + " required");
-  const alternateLogin = state.legacyLogin ? "Đăng nhập bằng tên người dùng" : "Đăng nhập tài khoản cũ bằng email hoặc số điện thoại";
   const forms = {
-    login: loginField + password +
+    login: field("Tên người dùng", "username", usernameAttrs + " required") + password +
       '<div class="inline-actions"><button type="button" class="text-button" data-action="auth-forgot">Quên mật khẩu?</button></div>' + action("Đăng nhập", 'type="submit"', "primary") + action("Đăng ký tài khoản", 'type="button" data-action="auth-register"'),
-    register: field("Họ và tên", "name", 'autocomplete="name" maxlength="65" required') + chooseUsername(true) + password +
+    register: field("Tên người dùng", "username", usernameAttrs + ' aria-describedby="username-hint" required') +
+      '<p class="hint" id="username-hint">3–30 ký tự, bắt đầu bằng chữ cái. Dùng chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.</p>' + password +
       field("Email khôi phục (không bắt buộc)", "email", 'type="email" autocomplete="email" maxlength="160" aria-describedby="recovery-hint"') +
       '<p class="hint" id="recovery-hint">Nếu thêm email, hãy xác minh qua thư để dùng khi quên mật khẩu.</p>' +
       field("Số điện thoại (không bắt buộc)", "phone", 'type="tel" autocomplete="tel" maxlength="16"') + action("Đăng ký", 'type="submit"', "primary"),
@@ -87,8 +83,7 @@ function loginScreen() {
     ${mode === "login" ? '<p class="intro">Tạo link mua hàng Shopee hoặc TikTok Shop và theo dõi tiền hoàn ở một nơi.</p>' : ""}
     ${demoBadge()}
     <form class="stack" data-form="${mode}">${message}${forms[mode]}</form>
-    ${mode === "login" ? `<button type="button" class="text-button wide" data-action="legacy-login">${alternateLogin}</button>
-      <p class="social-title">Hoặc đăng nhập nhanh</p>
+    ${mode === "login" ? `<p class="social-title">Hoặc đăng nhập nhanh</p>
       <button type="button" class="btn wide google-signin" data-action="oauth">
         <img src="assets/google-g.png" width="18" height="18" alt="">Đăng nhập bằng Google
       </button>
@@ -111,7 +106,7 @@ function resultCard() {
 }
 
 function home() {
-  const name = state.dash.user.name.trim();
+  const name = displayName(state.dash.user);
   return `<h1 class="home-greeting">${name ? `Xin chào, ${html(name)}!` : "Xin chào!"}</h1>
     <section class="hero"><div class="hero-copy"><h2>Dán link mua sắm, nhận hoàn tiền</h2><p>Mua trên Shopee và TikTok Shop.</p></div>
     <img class="hero-art" src="assets/shopping-hero.webp" width="560" height="420" alt=""></section>
@@ -159,9 +154,10 @@ const menuItems = [
 
 function account() {
   const { user, available } = state.dash;
-  const initials = user.name.trim().split(/\s+/).slice(-2).map(word => word[0]).join("").toUpperCase();
+  const name = displayName(user) || "Người mua";
+  const initials = name.split(/\s+/).slice(-2).map(word => word[0]).join("").toUpperCase();
   const accountId = user.username || user.email;
-  return `<button class="card profile" data-action="open" data-panel="profile"><span class="avatar">${html(initials)}</span><span><strong>${html(user.name)}</strong>${accountId ? `<br><small>${html(accountId)}</small>` : ""}</span>${icon("chevron", 18)}</button>
+  return `<button class="card profile" data-action="open" data-panel="profile"><span class="avatar">${html(initials)}</span><span><strong>${html(name)}</strong>${accountId && accountId !== name ? `<br><small>${html(accountId)}</small>` : ""}</span>${icon("chevron", 18)}</button>
     <section class="balance"><small>Số dư có thể rút</small><strong>${money(available)}</strong><span class="coin">${icon("coin", 49)}</span></section>
     <div class="btn-row account-shortcuts">
       <button class="card" data-action="open" data-panel="wallet"><span class="menu-icon">${icon("wallet")}</span>Ví hoàn tiền</button>
@@ -187,8 +183,7 @@ const formShell = (name, fields, label) => `<form class="stack" data-form="${nam
 
 function openPanel(key) {
   const { user, available, pending, withdrawals, notifications } = state.dash;
-  const usernameField = user.username ? field("Tên người dùng", "username", "readonly", user.username)
-    : user.canSetUsername ? chooseUsername(false) : "";
+  const usernameField = user.username ? field("Tên người dùng", "username", "readonly", user.username) : "";
   const bodies = {
     notifications: ["Thông báo", notifications.length ? notifications.map(row => `<article class="notify-item"><strong>${html(row.title)}</strong><p>${html(row.text)}</p><small class="muted">${date(row.date)}</small></article>`).join("") : "<p>Chưa có thông báo mới.</p>"],
     wallet: ["Ví hoàn tiền", `<div class="card summary"><span class="summary-icon">${icon("wallet")}</span><div><small>Có thể rút</small><strong>${money(available)}</strong></div></div><p class="notify-item">Đang chờ xác nhận: <strong>${money(pending)}</strong></p><p class="hint">Số dư khả dụng tăng sau khi hoa hồng được đối soát.</p>`],
@@ -196,7 +191,7 @@ function openPanel(key) {
       field("Số tiền (₫)", "amount", `type="number" inputmode="numeric" min="10000" max="${Number(available)}" step="1" required`) +
       (live ? field("Ngân hàng", "bank", 'maxlength="80" required') + field("Số tài khoản", "number", 'inputmode="numeric" pattern="[0-9]{6,24}" required') + field("Tên chủ tài khoản", "holder", 'maxlength="80" required') : '<p class="hint">Yêu cầu dùng thử sử dụng tài khoản ngân hàng mẫu.</p>'), "Gửi yêu cầu rút") : '<p class="notify-item">Số dư chưa đủ để rút.</p>'}`],
     history: ["Lịch sử rút tiền", `<div class="history">${withdrawals.length ? withdrawals.map(row => `<div class="history-row"><div class="row-between"><strong>${money(row.amount)}</strong><span class="pill ${row.status === "paid" ? "paid" : "pending"}">${html(withdrawalStatuses[row.status])}</span></div><small class="muted">${html(row.bank)} ····${html(row.last4)} · ${date(row.date)}</small></div>`).join("") : "<p>Chưa có yêu cầu rút tiền.</p>"}</div>`],
-    profile: ["Cài đặt tài khoản", formShell("profile", field("Họ và tên", "name", 'autocomplete="name" maxlength="65" required', user.name) + usernameField +
+    profile: ["Cài đặt tài khoản", formShell("profile", field("Họ và tên (không bắt buộc)", "name", 'autocomplete="name" maxlength="65"', user.name) + usernameField +
       (user.email ? field("Email", "email", 'type="email" readonly', user.email) : "") +
       field("Số điện thoại", "phone", 'type="tel" maxlength="16" autocomplete="tel"', user.phone), "Lưu thay đổi")],
     support: ["Hỗ trợ & liên hệ", `${config.supportEmail ? `<p class="hint">Email hỗ trợ: ${html(config.supportEmail)}</p>` : ""}${formShell("support", '<label class="field"><span>Nội dung cần hỗ trợ</span><textarea name="text" required minlength="10" maxlength="1500" rows="4"></textarea></label>', "Gửi hỗ trợ")}`],
@@ -264,7 +259,7 @@ function endLocalSession() {
 
 async function enter(token, dashboard) {
   state.dash = dashboard || await call("dashboard", {}, token);
-  setSession(token, state.dash.user.name);
+  setSession(token, displayName(state.dash.user));
   state.tab = "home";
   state.filter = "all";
   state.result = null;
@@ -389,8 +384,6 @@ function showError(form, error) {
   target.hidden = false;
 }
 
-const profileFields = data => ({ name: data.name.trim(), phone: String(data.phone || "").replace(/[\s-]/g, ""), username: data.username?.trim().toLowerCase() || undefined });
-
 function linkChanged(input) {
   state.url = input.value;
   root.querySelector('[data-action="clear-link"]').hidden = !state.url;
@@ -420,23 +413,17 @@ document.addEventListener("submit", async event => {
   try {
     switch (form.dataset.form) {
       case "login": {
-        const legacy = state.legacyLogin;
-        const identity = legacy ? { identifier: data.identifier.trim() } : { username: data.username.trim() };
-        const { salt } = await call("auth.challenge", identity);
+        const username = data.username.trim();
+        const { salt } = await call("auth.challenge", { username });
         const proof = await derive(data.password, salt);
-        const reply = await call("auth.login", { ...identity, proof });
+        const reply = await call("auth.login", { username, proof });
         await enter(reply.token, reply.dashboard);
-        state.legacyLogin = false;
-        if (legacy && state.dash.user.canSetUsername) {
-          openPanel("profile");
-          toast("Chọn tên người dùng cho lần đăng nhập sau.");
-        }
         break;
       }
       case "register": {
         const salt = random();
         const proof = await derive(data.password, salt);
-        const reply = await call("auth.register", { ...profileFields(data), username: data.username.trim(), email: data.email.trim().toLowerCase(), salt, proof });
+        const reply = await call("auth.register", { username: data.username.trim(), email: data.email.trim(), phone: data.phone.trim(), salt, proof });
         if (reply.token) await enter(reply.token, reply.dashboard);
         else { state.auth = "login"; render(); toast("Hãy mở email để xác minh tài khoản."); }
         break;
@@ -475,8 +462,8 @@ document.addEventListener("submit", async event => {
         toast("Đã gửi yêu cầu rút tiền.");
         break;
       case "profile":
-        state.dash = await call("account.update", profileFields(data), state.token);
-        setSession(state.token, state.dash.user.name);
+        state.dash = await call("account.update", { name: data.name.trim(), phone: data.phone.trim() }, state.token);
+        setSession(state.token, displayName(state.dash.user));
         panel.close();
         render();
         toast("Đã lưu cài đặt.");
@@ -503,13 +490,8 @@ document.addEventListener("click", async event => {
   let finishGoogle;
   let redirecting = false;
   try {
-    if (mode.startsWith("auth-") || mode === "legacy-login") {
-      if (!authBusy) {
-        state.legacyLogin = mode === "legacy-login" && !state.legacyLogin;
-        state.auth = mode === "legacy-login" ? "login" : mode.slice(5);
-        render();
-        if (mode === "legacy-login") root.querySelector('form input')?.focus();
-      }
+    if (mode.startsWith("auth-")) {
+      if (!authBusy) { state.auth = mode.slice(5); render(); }
       return;
     }
     switch (mode) {

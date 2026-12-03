@@ -193,16 +193,8 @@ function username_(value) {
   return username;
 }
 
-function loginIdentity_(data) {
-  if (data.username !== undefined) return { username: username_(data.username) };
-  const input = clean_(data.identifier, 3, 160).toLowerCase();
-  return { identifier: input.includes("@") ? input : phone_(input) };
-}
-
-function loginUser_(rows, { username, identifier }) {
-  if (username) return rows.find(row => row.username === username);
-  return rows.find(row => !row.username && row.verified && (row.email === identifier || row.phone === identifier)) ||
-    rows.find(row => !row.username && row.email === identifier);
+function usernameUser_(username) {
+  return read_("Users").find(row => row.username === username);
 }
 
 function random_() {
@@ -246,11 +238,10 @@ function throttle_(key, max, seconds) {
 }
 
 function authChallenge_(data) {
-  const identity = loginIdentity_(data);
-  const key = identity.username || identity.identifier;
-  throttle_("challenge:" + key, 20, 300);
-  const user = loginUser_(read_("Users"), identity);
-  return { salt: user?.salt || seal_("salt:" + key).slice(0, 32) };
+  const username = username_(data.username);
+  throttle_("challenge:" + username, 20, 300);
+  const user = usernameUser_(username);
+  return { salt: user?.salt || seal_("salt:" + username).slice(0, 32) };
 }
 
 function createTicket_(purpose, subject, verifier, durationMs) {
@@ -276,9 +267,8 @@ function siteUrl_() {
 
 function register_(data) {
   const email = data.email ? email_(data.email) : "";
-  const username = data.username === undefined && email ? "" : username_(data.username);
+  const username = username_(data.username);
   const phone = phone_(data.phone);
-  const name = clean_(data.name, 2, 65);
   const password = password_(data);
   const url = email ? siteUrl_() : "";
   throttle_("register:" + (email || username), 3, 3600);
@@ -287,9 +277,9 @@ function register_(data) {
     const rows = read_("Users");
     const existing = email ? rows.find(row => row.email === email) : undefined;
     if (existing?.verified) fail_("Email đã đăng ký.");
-    if (username && rows.some(row => row.username === username && row.id !== existing?.id)) fail_("Tên người dùng đã được sử dụng.");
+    if (rows.some(row => row.username === username && row.id !== existing?.id)) fail_("Tên người dùng đã được sử dụng.");
     if (phone && rows.some(row => row.phone === phone && row.id !== existing?.id && row.verified)) fail_("Số điện thoại đã được sử dụng.");
-    const user = { id: existing?.id || random_(), name, username, email, phone, ...password, verified: !email };
+    const user = { id: existing?.id || random_(), name: "", username, email, phone, ...password, verified: !email };
     if (existing) {
       for (const prior of read_("Tickets").filter(row => row.subject === user.id && row.purpose === "verify" && row.expires > 0)) {
         changed_("Tickets", prior, { expires: 0 });
@@ -323,11 +313,11 @@ function newSession_(userId) {
 }
 
 function login_(data) {
-  const identity = loginIdentity_(data);
-  throttle_("login:" + (identity.username || identity.identifier), 8, 600);
-  const user = loginUser_(read_("Users"), identity);
+  const username = username_(data.username);
+  throttle_("login:" + username, 8, 600);
+  const user = usernameUser_(username);
   if (!user || !/^[a-f0-9]{64}$/.test(data.proof || "") || !sameString_(user.verifier, seal_("password:" + data.proof))) {
-    fail_(identity.username ? "Tên người dùng hoặc mật khẩu chưa đúng." : "Thông tin đăng nhập tài khoản cũ chưa đúng.");
+    fail_("Tên người dùng hoặc mật khẩu chưa đúng.");
   }
   if (!user.verified) fail_("Hãy xác minh email trước khi đăng nhập.");
   const result = locked_(() => {
@@ -341,7 +331,7 @@ function login_(data) {
 function forgot_(data) {
   const email = email_(data.email);
   throttle_("forgot:" + email, 3, 3600);
-  const user = read_("Users").find(row => row.email === email && row.verified);
+  const user = read_("Users").find(row => row.email === email && row.verified && row.username);
   if (user) {
     throttle_("mail:reset", 25, 3600);
     const token = locked_(() => createTicket_("reset", user.id, "", 30 * 60000));
@@ -354,7 +344,7 @@ function reset_(data) {
   const password = password_(data);
   return locked_(() => {
     const ticket = consumeTicket_(data.ticket, "reset");
-    const user = read_("Users").find(row => row.id === ticket.subject && row.verified);
+    const user = read_("Users").find(row => row.id === ticket.subject && row.verified && row.username);
     if (!user) fail_("Không tìm thấy tài khoản.");
     changed_("Users", user, password);
     for (const row of read_("Sessions").filter(item => item.userId === user.id && item.expires > 0)) changed_("Sessions", row, { expires: 0 });
@@ -385,25 +375,18 @@ function dashboard_(user) {
   const notifications = orders.filter(row => ["approved", "paid"].includes(row.status)).slice(0, 10).map(row => ({
     id: row.id + row.status, title: "Đơn đã được xác nhận", text: row.title, date: row.date
   }));
-  return { user: { name: user.name, email: user.email, phone: user.phone, username: user.username || "", canSetUsername: Boolean(user.verifier && !user.username) }, orders, withdrawals, available, pending, notifications };
+  return { user: { name: user.name || "", email: user.email, phone: user.phone, username: user.username || "" }, orders, withdrawals, available, pending, notifications };
 }
 
 function updateAccount_(user, data) {
-  const name = clean_(data.name, 2, 65);
+  const name = clean_(data.name, 0, 65);
   const phone = phone_(data.phone);
   return locked_(() => {
     const rows = read_("Users");
     const fresh = rows.find(row => row.id === user.id);
     if (!fresh) fail_("Không tìm thấy tài khoản.", "session");
     if (phone && rows.some(row => row.id !== user.id && row.verified && row.phone === phone)) fail_("Số điện thoại đã được sử dụng.");
-    const changes = { name, phone };
-    if (data.username !== undefined) {
-      const username = username_(data.username);
-      if (!fresh.verifier || fresh.username && fresh.username !== username) fail_("Tên người dùng không thể thay đổi.");
-      if (rows.some(row => row.id !== user.id && row.username === username)) fail_("Tên người dùng đã được sử dụng.");
-      changes.username = username;
-    }
-    return dashboard_(changed_("Users", fresh, changes));
+    return dashboard_(changed_("Users", fresh, { name, phone }));
   });
 }
 

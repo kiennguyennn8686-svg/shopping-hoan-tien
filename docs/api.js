@@ -96,12 +96,8 @@ function demoCall(action, data, token) {
   const save = value => { localStorage.setItem(storageKey, JSON.stringify(db)); return value; };
   const account = token === "demo" ? example : db.accounts.find(row => row.id === token);
   const findAccount = () => {
-    if (data.username !== undefined) {
-      const username = demoUsername(data.username);
-      return db.accounts.find(row => row.username === username);
-    }
-    const identifier = String(data.identifier || "").trim().toLowerCase();
-    return db.accounts.find(row => !row.username && identifier && (row.email === identifier || row.phone === identifier));
+    const username = demoUsername(data.username);
+    return db.accounts.find(row => row.username === username);
   };
   const loginReply = row => ({ token: row.id });
   if (action === "public") return { providers: { google: true } };
@@ -109,15 +105,15 @@ function demoCall(action, data, token) {
   if (action === "auth.challenge") return { salt: findAccount()?.salt || random() };
   if (action === "auth.login") {
     const row = findAccount();
-    if (!row || row.proof !== data.proof) throw new Error(data.username === undefined ? "Thông tin đăng nhập tài khoản cũ chưa đúng." : "Tên người dùng hoặc mật khẩu chưa đúng.");
+    if (!row || row.proof !== data.proof) throw new Error("Tên người dùng hoặc mật khẩu chưa đúng.");
     return loginReply(row);
   }
   if (action === "auth.register") {
     const email = String(data.email || "").trim().toLowerCase();
-    const username = data.username === undefined && email ? "" : demoUsername(data.username);
-    if (username && db.accounts.some(row => row.username === username)) throw new Error("Tên người dùng đã được sử dụng.");
+    const username = demoUsername(data.username);
+    if (db.accounts.some(row => row.username === username)) throw new Error("Tên người dùng đã được sử dụng.");
     if (db.accounts.some(row => email && row.email === email || data.phone && row.phone === data.phone)) throw new Error("Email hoặc số điện thoại đã được sử dụng.");
-    const row = { id: random(), name: data.name.trim(), username, email, phone: data.phone, proof: data.proof, salt: data.salt };
+    const row = { id: random(), name: "", username, email, phone: data.phone || "", proof: data.proof, salt: data.salt };
     db.accounts.push(row);
     return save(loginReply(row));
   }
@@ -131,7 +127,7 @@ function demoCall(action, data, token) {
   const orders = account.id === "demo" ? demoOrders : [];
   const cashouts = () => db.cashouts.filter(row => row.userId === account.id);
   const dashboard = () => ({
-    user: { name: account.name, email: account.email, phone: account.phone, username: account.username || "", canSetUsername: Boolean(account.proof && !account.username) },
+    user: { name: account.name || "", email: account.email, phone: account.phone, username: account.username || "" },
     orders,
     withdrawals: cashouts().reverse(),
     available: Math.max(0, orders.filter(row => row.status === "approved").reduce((sum, row) => sum + row.amount, 0) - cashouts().reduce((sum, row) => sum + row.amount, 0)),
@@ -148,12 +144,6 @@ function demoCall(action, data, token) {
     case "account.update": {
       if (account.id === "demo") throw new Error("Đăng ký tài khoản thử để lưu thay đổi hồ sơ.");
       if (data.phone && db.accounts.some(row => row.id !== account.id && row.phone === data.phone)) throw new Error("Số điện thoại đã được sử dụng.");
-      if (data.username !== undefined) {
-        const username = demoUsername(data.username);
-        if (account.username && account.username !== username) throw new Error("Tên người dùng không thể thay đổi.");
-        if (db.accounts.some(row => row.id !== account.id && row.username === username)) throw new Error("Tên người dùng đã được sử dụng.");
-        account.username = username;
-      }
       account.name = data.name;
       account.phone = data.phone;
       return save(dashboard());
